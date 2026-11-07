@@ -148,8 +148,13 @@ namespace ComicMeta
                 <TextBox Grid.Column="0" x:Name="TxtLog" IsReadOnly="True" TextWrapping="Wrap"
                          VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12"
                          Margin="0,0,10,0"/>
-                <Button Grid.Column="1" x:Name="BtnRun" Content="Ausführen" IsEnabled="False"
-                        VerticalAlignment="Bottom" Padding="20,8" FontWeight="Bold"/>
+                <DockPanel Grid.Column="1" Width="280">
+                    <Button DockPanel.Dock="Bottom" x:Name="BtnRun" Content="Ausführen" IsEnabled="False"
+                            Padding="20,8" FontWeight="Bold" Margin="0"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,0,0,8">
+                        <TextBlock x:Name="TxtStatus" TextWrapping="Wrap" VerticalAlignment="Top"/>
+                    </ScrollViewer>
+                </DockPanel>
             </Grid>
         </Grid>
 </Window>
@@ -197,6 +202,66 @@ function Get-Year([string]$dateText) {
     return $null
 }
 
+# --- Alle Eingaben prüfen. Gibt eine Liste mit Problemen zurück (leer = alles ok) ---
+function Get-Problems {
+    $problems = @()
+    $invalidChars = '[\\/:*?"<>|]'
+
+    # Pflichtfelder
+    if ([string]::IsNullOrWhiteSpace($ui.TxtUniverse.Text))  { $problems += "Universum fehlt" }
+    if ([string]::IsNullOrWhiteSpace($ui.TxtSerie.Text))     { $problems += "Serie fehlt" }
+    if ([string]::IsNullOrWhiteSpace($ui.TxtPublisher.Text)) { $problems += "Publisher fehlt" }
+    if ([string]::IsNullOrWhiteSpace($ui.TxtGenre.Text))     { $problems += "Genre fehlt" }
+
+    # Ungültige Zeichen (nur Serie und Arc landen im Dateinamen)
+    if ($ui.TxtSerie.Text -match $invalidChars) { $problems += 'Serie enthält ungültige Zeichen: \ / : * ? " < > |' }
+    if ($ui.TxtArc.Text   -match $invalidChars) { $problems += 'Arc enthält ungültige Zeichen: \ / : * ? " < > |' }
+
+    # Startnummern
+    $n = 0
+    if (-not [int]::TryParse($ui.TxtStartNumber.Text, [ref]$n) -or $n -lt 0) {
+        $problems += "Start-Nr. Serie muss eine Zahl >= 0 sein"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ui.TxtArc.Text)) {
+        if (-not [int]::TryParse($ui.TxtStartArcNumber.Text, [ref]$n) -or $n -lt 0) {
+            $problems += "Start-Nr. Arc muss eine Zahl >= 0 sein"
+        }
+    }
+
+    # Zielordner (nur wenn angegeben)
+    $target = $ui.TxtTarget.Text.Trim()
+    if ($target -and -not (Test-Path -LiteralPath $target -PathType Container)) {
+        $problems += "Zielordner existiert nicht"
+    }
+
+    # Dateiliste
+    if ($entries.Count -eq 0) {
+        $problems += "Keine Dateien in der Liste"
+    } else {
+        $badDates = @($entries | Where-Object { $null -eq (Get-Year $_.Date) } | ForEach-Object { $_.Number })
+        if ($badDates.Count -gt 0) {
+            $problems += "Datum fehlt/ungültig bei Nr. " + ($badDates -join ", ")
+        }
+    }
+
+    return $problems
+}
+
+# --- Statusanzeige und "Ausführen"-Knopf aktualisieren ---
+function Update-State {
+    $problems = @(Get-Problems)
+
+    if ($problems.Count -eq 0) {
+        $ui.TxtStatus.Text       = "Alles bereit."
+        $ui.TxtStatus.Foreground = [System.Windows.Media.Brushes]::ForestGreen
+        $ui.BtnRun.IsEnabled     = $true
+    } else {
+        $ui.TxtStatus.Text       = ($problems | ForEach-Object { "- $_" }) -join "`n"
+        $ui.TxtStatus.Foreground = [System.Windows.Media.Brushes]::Firebrick
+        $ui.BtnRun.IsEnabled     = $false
+    }
+}
+
 # --- Neuen Dateinamen für alle Einträge berechnen ---
 function Update-Names {
     foreach ($entry in $entries) {
@@ -206,6 +271,7 @@ function Update-Names {
 
         $entry.NewName = "{0}. {1} ({2}).cbz" -f $entry.Number, $title, $year
     }
+    Update-State
 }
 
 # --- Nummern neu berechnen ---
@@ -233,6 +299,10 @@ $ui.TxtStartNumber.Add_TextChanged({ Update-Numbers })
 $ui.TxtStartArcNumber.Add_TextChanged({ Update-Numbers })
 $ui.TxtArc.Add_TextChanged({ Update-Numbers })
 $ui.TxtSerie.Add_TextChanged({ Update-Names })
+$ui.TxtUniverse.Add_TextChanged({ Update-State })
+$ui.TxtPublisher.Add_TextChanged({ Update-State })
+$ui.TxtGenre.Add_TextChanged({ Update-State })
+$ui.TxtTarget.Add_TextChanged({ Update-State })
 
 # --- Eine Datei als Eintrag hinzufügen (benutzt von "+" und "Mehrere") ---
 # $position = -1 heisst: ans Ende anhängen
@@ -360,6 +430,8 @@ $ui.BtnBrowseTarget.Add_Click({
         Write-Log "Zielordner: $($dlg.SelectedPath)"
     }
 })
+
+Update-State
 
 Write-Log "ComicMeta bereit."
 
