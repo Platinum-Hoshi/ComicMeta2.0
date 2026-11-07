@@ -1,4 +1,5 @@
 Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName System.Windows.Forms
 
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -117,5 +118,31 @@ Add-Type -AssemblyName PresentationFramework
 
 $reader = New-Object System.Xml.XmlNodeReader $xaml
 $window = [System.Windows.Markup.XamlReader]::Load($reader)
+
+# --- Alle Controls mit x:Name einsammeln ---
+$ui = @{}
+$xaml.SelectNodes("//*[@*[local-name()='Name']]") | ForEach-Object {
+    $name = $_.GetAttribute("Name", "http://schemas.microsoft.com/winfx/2006/xaml")
+    $ui[$name] = $window.FindName($name)
+}
+
+# --- Hilfsfunktion: Meldung ins Log schreiben ---
+function Write-Log([string]$msg) {
+    $ui.TxtLog.AppendText("[{0:HH:mm:ss}] {1}`r`n" -f (Get-Date), $msg)
+    $ui.TxtLog.ScrollToEnd()
+}
+
+# --- Knopf "..." : Zielordner wählen ---
+$ui.BtnBrowseTarget.Add_Click({
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = "Zielordner wählen"
+
+    if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+        $ui.TxtTarget.Text = $dlg.SelectedPath
+        Write-Log "Zielordner: $($dlg.SelectedPath)"
+    }
+})
+
+Write-Log "ComicMeta bereit."
 
 $null = $window.ShowDialog()
