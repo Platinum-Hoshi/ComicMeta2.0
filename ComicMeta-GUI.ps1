@@ -178,6 +178,13 @@ function Write-Log([string]$msg) {
     $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $msg
     $ui.TxtLog.AppendText($line + "`r`n")
     $ui.TxtLog.ScrollToEnd()
+    function Write-Log([string]$msg) {
+        $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $msg
+        $ui.TxtLog.AppendText($line + "`r`n")
+        $ui.TxtLog.ScrollToEnd()
+        # Fenster kurz neu zeichnen lassen (sonst erscheint das Log erst am Ende)
+        $window.Dispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
+    }
 }
 
 # --- Die Liste mit allen Einträgen ---
@@ -544,33 +551,91 @@ $ui.BtnRemove.Add_Click({
     }
 })
 
-# --- Knopf "Ausführen" (VORLÄUFIG: nur Test, schreibt nichts) ---
+# --- Knopf "Ausführen" : alle Einträge verarbeiten ---
 $ui.BtnRun.Add_Click({
+    [void]$ui.FileGrid.CommitEdit('Row', $true)
+    if (@(Get-Problems).Count -gt 0) { Update-State; return }
+
+    # Sicherheitsabfrage
+    $target = $ui.TxtTarget.Text.Trim()
+    if ($target) { $mode = "nach`n$target`nkopiert (Originale bleiben)" }
+    else         { $mode = "im selben Ordner umbenannt" }
+
+    $answer = [System.Windows.MessageBox]::Show(
+        "$($entries.Count) Comic(s) werden $mode.`n`nFortfahren?",
+        "ComicMeta", 'YesNo', 'Question')
+    if ($answer -ne 'Yes') { return }
+
+    # Werte, die für alle Comics gleich sind, einmal auslesen
+    $series    = "{0}: {1}" -f $ui.TxtUniverse.Text.Trim(), $ui.TxtSerie.Text.Trim()
+    $genre     = $ui.TxtGenre.Text.Trim()
+    $publisher = $ui.TxtPublisher.Text.Trim()
+    $lang      = $ui.TxtLanguage.Text.Trim()
+    if (-not $lang) { $lang = "en" }
+
+    $ok = 0
+    $failed = 0
+    $window.IsEnabled = $false      # Fenster sperren, solange es läuft
+
     try {
-        $entry = $entries[0]
-        Write-Log "TEST mit: $($entry.FileName)"
+        for ($i = 0; $i -lt $entries.Count; $i++) {
+            $entry = $entries[$i]
+            Write-Log ("[{0}/{1}] {2}" -f ($i + 1), $entries.Count, $entry.FileName)
 
-        $pages = @(Get-ComicPages $entry.FilePath)
-        Write-Log "Seiten gefunden: $($pages.Count)"
+            try {
+                $src = $entry.FilePath
+                if ($target) { $dir = $target } else { $dir = Split-Path -Parent $src }
+                $dest = Join-Path $dir $entry.NewName
 
-        $lang = $ui.TxtLanguage.Text.Trim()
-        if (-not $lang) { $lang = "en" }
+                # --- 1) Kopieren / Umbenennen ---
+                if ($dest -ieq $src) {
+                    # Gleiche Datei. Höchstens Gross-/Kleinschreibung anders -> über Zwischennamen
+                    if ($dest -cne $src) {
+                        Move-Item -LiteralPath $src -Destination "$dest.tmp" -ErrorAction Stop
+                        Move-Item -LiteralPath "$dest.tmp" -Destination $dest -ErrorAction Stop
+                    }
+                }
+                elseif (Test-Path -LiteralPath $dest) {
+                    throw "Zieldatei existiert bereits: $($entry.NewName)"
+                }
+                elseif ($target) {
+                    Copy-Item -LiteralPath $src -Destination $dest -ErrorAction Stop
+                }
+                else {
+                    Move-Item -LiteralPath $src -Destination $dest -ErrorAction Stop
+                }
+                $entry.FilePath = $dest
 
-        $xml = New-ComicInfoXml `
-            -Series      ("{0}: {1}" -f $ui.TxtUniverse.Text.Trim(), $ui.TxtSerie.Text.Trim()) `
-            -Number      $entry.Number `
-            -Title       (Get-ComicTitle $entry) `
-            -Genre       $ui.TxtGenre.Text.Trim() `
-            -Publisher   $ui.TxtPublisher.Text.Trim() `
-            -Date        ([datetime]::ParseExact($entry.Date, 'dd.MM.yyyy', $null)) `
-            -LanguageIso $lang `
-            -Pages       $pages
+                # --- 2) Seiten lesen + XML bauen ---
+                $pages = @(Get-ComicPages $dest)
+                $xml = New-ComicInfoXml `
+                    -Series      $series `
+                    -Number      $entry.Number `
+                    -Title       (Get-ComicTitle $entry) `
+                    -Genre       $genre `
+                    -Publisher   $publisher `
+                    -Date        ([datetime]::ParseExact($entry.Date, 'dd.MM.yyyy', $null)) `
+                    -LanguageIso $lang `
+                    -Pages       $pages
 
-        Write-Log "XML-Vorschau:`r`n$xml"
+                # --- 3) XML in die CBZ schreiben ---
+                Write-ComicInfo $dest $xml
+
+                Write-Log "    OK: $($pages.Count) Seiten -> $($entry.NewName)"
+                $ok++
+            }
+            catch {
+                Write-Log "    FEHLER: $($_.Exception.Message)"
+                $failed++
+            }
+        }
     }
-    catch {
-        Write-Log "FEHLER: $($_.Exception.Message)"
+    finally {
+        $window.IsEnabled = $true
     }
+
+    Write-Log "Fertig: $ok OK, $failed Fehler."
+    Update-Names
 })
 
 # --- Knopf "..." : Zielordner wählen ---
