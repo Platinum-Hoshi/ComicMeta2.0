@@ -1,5 +1,8 @@
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+Add-Type -AssemblyName System.Drawing
 
 # --- Vorlage für einen Eintrag in der Liste ---
 if (-not ('ComicMeta.ComicEntry' -as [type])) {
@@ -331,6 +334,127 @@ function Add-ComicFile([string]$path, [int]$position) {
     return $entry
 }
 
+# =====================================================================
+#  Verarbeitung (Logik aus dem alten Skript)
+# =====================================================================
+
+# --- Hilfsfunktionen ---
+function Get-Median([int[]]$values) {
+    $sorted = $values | Sort-Object
+    $n = $sorted.Count
+    if ($n -eq 0) { return 0 }
+    if ($n % 2 -eq 1) { return $sorted[[int][Math]::Floor($n / 2)] }
+    return [int](($sorted[$n / 2 - 1] + $sorted[$n / 2]) / 2)
+}
+
+function Escape-Xml([string]$s) {
+    if ($null -eq $s) { return "" }
+    return [System.Security.SecurityElement]::Escape($s)
+}
+
+# --- 1) Seiten aus der CBZ lesen (Breite, Höhe, Grösse) ---
+function Get-ComicPages([string]$cbzPath) {
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($cbzPath)
+    try {
+        $imageEntries = @($zip.Entries |
+            Where-Object { $_.FullName -match '\.(jpe?g|png|webp|gif|bmp)$' } |
+            Sort-Object FullName)
+
+        if ($imageEntries.Count -eq 0) { throw "Keine Bilddateien im CBZ gefunden." }
+
+        $pages = @()
+        for ($i = 0; $i -lt $imageEntries.Count; $i++) {
+            $e = $imageEntries[$i]
+            $stream = $e.Open()
+            try {
+                $img = [System.Drawing.Image]::FromStream($stream, $true, $true)
+                try {
+                    $pages += [PSCustomObject]@{
+                        Index     = $i
+                        Width     = [int]$img.Width
+                        Height    = [int]$img.Height
+                        SizeBytes = [long]$e.CompressedLength
+                    }
+                } finally { $img.Dispose() }
+            } finally { $stream.Dispose() }
+        }
+        return $pages
+    }
+    finally {
+        $zip.Dispose()
+    }
+}
+
+# --- 2) ComicInfo.xml als Text zusammenbauen ---
+function New-ComicInfoXml {
+    param(
+        [string]$Series,
+        [int]$Number,
+        [string]$Title,
+        [string]$Genre,
+        [string]$Publisher,
+        [datetime]$Date,
+        [string]$LanguageIso,
+        $Pages
+    )
+
+    $medianWidth = Get-Median ($Pages | ForEach-Object { $_.Width })
+    $doublePageThreshold = 1.25
+
+    $xml  = "<?xml version='1.0' encoding='utf-8'?>`n"
+    $xml += "<ComicInfo xmlns:xsi=""http://www.w3.org/2001/XMLSchema-instance"" xmlns:xsd=""http://www.w3.org/2001/XMLSchema"">`n"
+    $xml += "  <Series>$(Escape-Xml $Series)</Series>`n"
+    $xml += "  <Number>$Number</Number>`n"
+    $xml += "  <Title>$(Escape-Xml $Title)</Title>`n"
+    $xml += "  <Genre>$(Escape-Xml $Genre)</Genre>`n"
+    $xml += "  <Publisher>$(Escape-Xml $Publisher)</Publisher>`n"
+    $xml += "  <Day>$($Date.Day)</Day>`n"
+    $xml += "  <Month>$($Date.Month)</Month>`n"
+    $xml += "  <Year>$($Date.Year)</Year>`n"
+    $xml += "  <LanguageISO>$(Escape-Xml $LanguageIso)</LanguageISO>`n"
+    $xml += "  <PageCount>$($Pages.Count)</PageCount>`n"
+    $xml += "  <Pages>`n"
+
+    foreach ($p in $Pages) {
+        $isDouble = ($medianWidth -gt 0 -and $p.Width -gt [int]($medianWidth * $doublePageThreshold))
+        $doubleText = if ($isDouble) { "True" } else { "False" }
+        $typeAttr   = if ($p.Index -eq 0) { ' Type="FrontCover"' } else { '' }
+
+        $xml += "    <Page DoublePage=""$doubleText"" Image=""$($p.Index)"" ImageHeight=""$($p.Height)"" ImageSize=""$($p.SizeBytes)"" ImageWidth=""$($p.Width)""$typeAttr />`n"
+    }
+
+    $xml += "  </Pages>`n"
+    $xml += "</ComicInfo>`n"
+    return $xml
+}
+
+# --- 3) ComicInfo.xml in die CBZ schreiben (alte ersetzen) ---
+function Write-ComicInfo([string]$cbzPath, [string]$xml) {
+    $zip = [System.IO.Compression.ZipFile]::Open($cbzPath, [System.IO.Compression.ZipArchiveMode]::Update)
+    try {
+        $existing = $zip.GetEntry("ComicInfo.xml")
+        if ($existing) { $existing.Delete() }
+
+        $entry  = $zip.CreateEntry("ComicInfo.xml")
+        $writer = New-Object System.IO.StreamWriter($entry.Open(), [System.Text.Encoding]::UTF8)
+        try { $writer.Write($xml) } finally { $writer.Dispose() }
+    }
+    finally {
+        $zip.Dispose()
+    }
+
+    # Prüfen, ob es wirklich drin ist
+    $check = [System.IO.Compression.ZipFile]::OpenRead($cbzPath)
+    try {
+        if ($null -eq $check.GetEntry("ComicInfo.xml")) {
+            throw "ComicInfo.xml wurde nicht ins CBZ geschrieben."
+        }
+    }
+    finally {
+        $check.Dispose()
+    }
+}
+
 # --- Knopf "+" : eine Datei hinzufügen ---
 $ui.BtnAdd.Add_Click({
     $dlg = New-Object Microsoft.Win32.OpenFileDialog
@@ -417,6 +541,35 @@ $ui.BtnRemove.Add_Click({
     # Die nächste Zeile markieren, damit man mehrmals hintereinander entfernen kann
     if ($entries.Count -gt 0) {
         $ui.FileGrid.SelectedIndex = [Math]::Min($idx, $entries.Count - 1)
+    }
+})
+
+# --- Knopf "Ausführen" (VORLÄUFIG: nur Test, schreibt nichts) ---
+$ui.BtnRun.Add_Click({
+    try {
+        $entry = $entries[0]
+        Write-Log "TEST mit: $($entry.FileName)"
+
+        $pages = @(Get-ComicPages $entry.FilePath)
+        Write-Log "Seiten gefunden: $($pages.Count)"
+
+        $lang = $ui.TxtLanguage.Text.Trim()
+        if (-not $lang) { $lang = "en" }
+
+        $xml = New-ComicInfoXml `
+            -Series      ("{0}: {1}" -f $ui.TxtUniverse.Text.Trim(), $ui.TxtSerie.Text.Trim()) `
+            -Number      $entry.Number `
+            -Title       (Get-ComicTitle $entry) `
+            -Genre       $ui.TxtGenre.Text.Trim() `
+            -Publisher   $ui.TxtPublisher.Text.Trim() `
+            -Date        ([datetime]::ParseExact($entry.Date, 'dd.MM.yyyy', $null)) `
+            -LanguageIso $lang `
+            -Pages       $pages
+
+        Write-Log "XML-Vorschau:`r`n$xml"
+    }
+    catch {
+        Write-Log "FEHLER: $($_.Exception.Message)"
     }
 })
 
