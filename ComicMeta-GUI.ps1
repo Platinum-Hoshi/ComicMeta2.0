@@ -1,8 +1,8 @@
 Add-Type -AssemblyName PresentationFramework
 
 [xml]$xaml = @"
-<Window xmlns="http://shemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://shemas.microsoft.com/winfx/2006/xaml"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="ComicMeta" Width="1100" Height="760"
         WindowStartupLocation="CenterScreen">
         <Window.Resources>
@@ -11,7 +11,7 @@ Add-Type -AssemblyName PresentationFramework
                 <Setter Property="Margin" Value="0,0,8,0"/>
             </Style>
             <Style TargetType="TextBox">
-                <Setter Property="Margin" Value="0,4,16,4"/>G
+                <Setter Property="Margin" Value="0,4,16,4"/>
                 <Setter Property="Padding" Value="4,3"/>
             </Style>
         </Window.Resources>
