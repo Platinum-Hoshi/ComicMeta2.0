@@ -41,6 +41,7 @@ Add-Type -AssemblyName PresentationFramework
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="Universum *"/>
@@ -64,6 +65,13 @@ Add-Type -AssemblyName PresentationFramework
                     <TextBlock Grid.Row="3" Grid.Column="2" Text="Start-Nr. Arc"/>
                     <TextBox   Grid.Row="3" Grid.Column="3" x:Name="TxtStartArcNumber" Text="1"
                                Width="80" HorizontalAlignment="Left"/>
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Zielordner (optional)"/>
+                    <DockPanel Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3">
+                        <Button DockPanel.Dock="Right" x:Name="BtnBrowseTarget" Content="..."
+                                Margin="0,4,16,4" ToolTip="Zielordner wählen"/>
+                        <TextBox x:Name="TxtTarget" Margin="0,4,6,4"
+                                ToolTip="Leer = Dateien werden im selben Ordner umbenannt"/>
+                    </DockPanel>
                 </Grid>
             </GroupBox>
             <GroupBox Grid.Row="1" Header="Dateien" Padding="8" Margin="0,10,0,10">
@@ -91,6 +99,18 @@ Add-Type -AssemblyName PresentationFramework
                     </DataGrid>
                 </DockPanel>
             </GroupBox>
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBox Grid.Column="0" x:Name="TxtLog" IsReadOnly="True" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12"
+                         Margin="0,0,10,0"/>
+                <Button Grid.Column="1" x:Name="BtnRun" Content="Ausführen" IsEnabled="False"
+                        VerticalAlignment="Bottom" Padding="20,8" FontWeight="Bold"/>
+            </Grid>
         </Grid>
 </Window>
 "@
