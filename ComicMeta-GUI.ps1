@@ -1,6 +1,45 @@
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName System.Windows.Forms
 
+# --- Vorlage für einen Eintrag in der Liste ---
+if (-not ('ComicMeta.ComicEntry' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System.ComponentModel;
+
+namespace ComicMeta
+{
+    public class ComicEntry : INotifyPropertyChanged
+    {
+        public event PropertyChangedEventHandler PropertyChanged;
+        private void Changed(string name)
+        {
+            if (PropertyChanged != null) PropertyChanged(this, new PropertyChangedEventArgs(name));
+        }
+
+        private int _number;
+        public int Number { get { return _number; } set { _number = value; Changed("Number"); } }
+
+        private string _arcNumber;
+        public string ArcNumber { get { return _arcNumber; } set { _arcNumber = value; Changed("ArcNumber"); } }
+
+        private string _filePath;
+        public string FilePath
+        {
+            get { return _filePath; }
+            set { _filePath = value; Changed("FilePath"); Changed("FileName"); }
+        }
+        public string FileName { get { return System.IO.Path.GetFileName(_filePath ?? ""); } }
+
+        private string _date;
+        public string Date { get { return _date; } set { _date = value; Changed("Date"); } }
+
+        private string _newName;
+        public string NewName { get { return _newName; } set { _newName = value; Changed("NewName"); } }
+    }
+}
+"@
+}
+
 [xml]$xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -131,6 +170,63 @@ function Write-Log([string]$msg) {
     $ui.TxtLog.AppendText("[{0:HH:mm:ss}] {1}`r`n" -f (Get-Date), $msg)
     $ui.TxtLog.ScrollToEnd()
 }
+
+# --- Die Liste mit allen Einträgen ---
+$entries = New-Object 'System.Collections.ObjectModel.ObservableCollection[ComicMeta.ComicEntry]'
+$ui.FileGrid.ItemsSource = $entries
+
+# --- Nummern neu berechnen ---
+function Update-Numbers {
+    $start = 0
+    [void][int]::TryParse($ui.TxtStartNumber.Text, [ref]$start)
+    $arcStart = 0
+    [void][int]::TryParse($ui.TxtStartArcNumber.Text, [ref]$arcStart)
+    $hasArc = -not [string]::IsNullOrWhiteSpace($ui.TxtArc.Text)
+
+    for ($i = 0; $i -lt $entries.Count; $i++) {
+        $entries[$i].Number = $start + $i
+        if ($hasArc) {
+            $entries[$i].ArcNumber = "{0:D2}" -f ($arcStart + $i)
+        } else {
+            $entries[$i].ArcNumber = ""
+        }
+    }
+}
+
+# Nummern auch neu berechnen, wenn Startnummern oder Arc geändert werden
+$ui.TxtStartNumber.Add_TextChanged({ Update-Numbers })
+$ui.TxtStartArcNumber.Add_TextChanged({ Update-Numbers })
+$ui.TxtArc.Add_TextChanged({ Update-Numbers })
+
+# --- Knopf "+" : eine Datei hinzufügen ---
+$ui.BtnAdd.Add_Click({
+    $dlg = New-Object Microsoft.Win32.OpenFileDialog
+    $dlg.Title  = "Comic hinzufügen"
+    $dlg.Filter = "Comics (*.cbz)|*.cbz"
+
+    if ($dlg.ShowDialog() -eq $true) {
+        # Doppelte Dateien verhindern
+        if ($entries | Where-Object { $_.FilePath -eq $dlg.FileName }) {
+            Write-Log "Schon in der Liste: $([System.IO.Path]::GetFileName($dlg.FileName))"
+            return
+        }
+
+        $entry = New-Object ComicMeta.ComicEntry
+        $entry.FilePath = $dlg.FileName
+
+        # Ist eine Zeile markiert, kommt der neue Eintrag direkt darunter, sonst ans Ende
+        $idx = $ui.FileGrid.SelectedIndex
+        if ($idx -ge 0) {
+            $entries.Insert($idx + 1, $entry)
+        } else {
+            $entries.Add($entry)
+        }
+
+        Update-Numbers
+        $ui.FileGrid.SelectedItem = $entry
+        Write-Log "Hinzugefügt: $($entry.FileName)"
+    }
+})
 
 # --- Knopf "..." : Zielordner wählen ---
 $ui.BtnBrowseTarget.Add_Click({
