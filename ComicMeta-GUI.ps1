@@ -198,6 +198,27 @@ $ui.TxtStartNumber.Add_TextChanged({ Update-Numbers })
 $ui.TxtStartArcNumber.Add_TextChanged({ Update-Numbers })
 $ui.TxtArc.Add_TextChanged({ Update-Numbers })
 
+# --- Eine Datei als Eintrag hinzufügen (benutzt von "+" und "Mehrere") ---
+# $position = -1 heisst: ans Ende anhängen
+function Add-ComicFile([string]$path, [int]$position) {
+    if ($entries | Where-Object { $_.FilePath -eq $path }) {
+        Write-Log "Schon in der Liste: $([System.IO.Path]::GetFileName($path))"
+        return $null
+    }
+
+    $entry = New-Object ComicMeta.ComicEntry
+    $entry.FilePath = $path
+
+    if ($position -ge 0 -and $position -le $entries.Count) {
+        $entries.Insert($position, $entry)
+    } else {
+        $entries.Add($entry)
+    }
+
+    Write-Log "Hinzugefügt: $($entry.FileName)"
+    return $entry
+}
+
 # --- Knopf "+" : eine Datei hinzufügen ---
 $ui.BtnAdd.Add_Click({
     $dlg = New-Object Microsoft.Win32.OpenFileDialog
@@ -205,26 +226,49 @@ $ui.BtnAdd.Add_Click({
     $dlg.Filter = "Comics (*.cbz)|*.cbz"
 
     if ($dlg.ShowDialog() -eq $true) {
-        # Doppelte Dateien verhindern
-        if ($entries | Where-Object { $_.FilePath -eq $dlg.FileName }) {
-            Write-Log "Schon in der Liste: $([System.IO.Path]::GetFileName($dlg.FileName))"
-            return
+        # Ist eine Zeile markiert, kommt der neue Eintrag direkt darunter
+        $pos = -1
+        if ($ui.FileGrid.SelectedIndex -ge 0) { $pos = $ui.FileGrid.SelectedIndex + 1 }
+
+        $entry = Add-ComicFile $dlg.FileName $pos
+        if ($entry) {
+            Update-Numbers
+            $ui.FileGrid.SelectedItem = $entry
+        }
+    }
+})
+
+# --- Knopf "Mehrere hinzufügen..." ---
+$ui.BtnAddMany.Add_Click({
+    $dlg = New-Object Microsoft.Win32.OpenFileDialog
+    $dlg.Title       = "Mehrere Comics hinzufügen"
+    $dlg.Filter      = "Comics (*.cbz)|*.cbz"
+    $dlg.Multiselect = $true
+
+    if ($dlg.ShowDialog() -eq $true) {
+        # "Natürlich" sortieren: 2 vor 10 (nicht 10 vor 2)
+        $sorted = $dlg.FileNames | Sort-Object {
+            $name = [System.IO.Path]::GetFileName($_)
+            [regex]::Replace($name, '\d+', { $args[0].Value.PadLeft(10, '0') })
         }
 
-        $entry = New-Object ComicMeta.ComicEntry
-        $entry.FilePath = $dlg.FileName
+        $pos = -1
+        if ($ui.FileGrid.SelectedIndex -ge 0) { $pos = $ui.FileGrid.SelectedIndex + 1 }
 
-        # Ist eine Zeile markiert, kommt der neue Eintrag direkt darunter, sonst ans Ende
-        $idx = $ui.FileGrid.SelectedIndex
-        if ($idx -ge 0) {
-            $entries.Insert($idx + 1, $entry)
-        } else {
-            $entries.Add($entry)
+        $count = 0
+        $last  = $null
+        foreach ($file in $sorted) {
+            $entry = Add-ComicFile $file $pos
+            if ($entry) {
+                $count++
+                $last = $entry
+                if ($pos -ge 0) { $pos++ }   # nächste Datei eine Position weiter unten
+            }
         }
 
         Update-Numbers
-        $ui.FileGrid.SelectedItem = $entry
-        Write-Log "Hinzugefügt: $($entry.FileName)"
+        if ($last) { $ui.FileGrid.SelectedItem = $last }
+        Write-Log "$count Datei(en) hinzugefügt."
     }
 })
 
