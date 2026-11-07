@@ -66,6 +66,6 @@ Add-Type -AssemblyName PresentationFramework
 "@
 
 $reader = New-Object System.Xml.XmlNodeReader $xaml
-$window = [Window.Markup.XamlReader]::Load($reader)
+$window = [System.Windows.Markup.XamlReader]::Load($reader)
 
 $null = $window.ShowDialog()
