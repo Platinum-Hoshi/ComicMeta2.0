@@ -14,6 +14,11 @@ Add-Type -AssemblyName PresentationFramework
                 <Setter Property="Margin" Value="0,4,16,4"/>
                 <Setter Property="Padding" Value="4,3"/>
             </Style>
+            <Style TargetType="Button">
+                <Setter Property="Margin" Value="0,0,6,0"/>
+                <Setter Property="Padding" Value="10,4"/>
+                <Setter Property="MinWidth" Value="34"/>
+            </Style>
         </Window.Resources>
 
         <Grid Margin="12">
@@ -60,6 +65,31 @@ Add-Type -AssemblyName PresentationFramework
                     <TextBox   Grid.Row="3" Grid.Column="3" x:Name="TxtStartArcNumber" Text="1"
                                Width="80" HorizontalAlignment="Left"/>
                 </Grid>
+            </GroupBox>
+            <GroupBox Grid.Row="1" Header="Dateien" Padding="8" Margin="0,10,0,10">
+                <DockPanel>
+                    <!-- Knöpfe unter der Liste -->
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+                        <Button x:Name="BtnAdd"     Content="+" FontWeight="Bold" ToolTip="Datei hinzufügen"/>
+                        <Button x:Name="BtnAddMany" Content="Mehrere hinzufügen..."/>
+                        <Button x:Name="BtnUp"      Content="&#x2191;" ToolTip="Nach oben"/>
+                        <Button x:Name="BtnDown"    Content="&#x2193;" ToolTip="Nach unten"/>
+                        <Button x:Name="BtnRemove"  Content="Entfernen"/>
+                    </StackPanel>
+
+                    <!-- Die Liste selbst -->
+                    <DataGrid x:Name="FileGrid" AutoGenerateColumns="False" CanUserAddRows="False"
+                              CanUserSortColumns="False" SelectionMode="Single"
+                              HeadersVisibility="Column" GridLinesVisibility="Horizontal" RowHeight="26">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Nr."     Binding="{Binding Number}"    IsReadOnly="True" Width="50"/>
+                            <DataGridTextColumn Header="Arc-Nr." Binding="{Binding ArcNumber}" IsReadOnly="True" Width="60"/>
+                            <DataGridTextColumn Header="Datei"   Binding="{Binding FileName}"  IsReadOnly="True" Width="2*"/>
+                            <DataGridTextColumn Header="Datum (dd.MM.yyyy)" Binding="{Binding Date}" Width="140"/>
+                            <DataGridTextColumn Header="Neuer Name" Binding="{Binding NewName}" IsReadOnly="True" Width="3*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
             </GroupBox>
         </Grid>
 </Window>
