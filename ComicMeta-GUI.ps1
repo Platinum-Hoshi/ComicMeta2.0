@@ -167,7 +167,8 @@ $xaml.SelectNodes("//*[@*[local-name()='Name']]") | ForEach-Object {
 
 # --- Hilfsfunktion: Meldung ins Log schreiben ---
 function Write-Log([string]$msg) {
-    $ui.TxtLog.AppendText("[{0:HH:mm:ss}] {1}`r`n" -f (Get-Date), $msg)
+    $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $msg
+    $ui.TxtLog.AppendText($line + "`r`n")
     $ui.TxtLog.ScrollToEnd()
 }
 
