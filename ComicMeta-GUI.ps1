@@ -133,7 +133,7 @@ namespace ComicMeta
                             <DataGridTextColumn Header="Nr."     Binding="{Binding Number}"    IsReadOnly="True" Width="50"/>
                             <DataGridTextColumn Header="Arc-Nr." Binding="{Binding ArcNumber}" IsReadOnly="True" Width="60"/>
                             <DataGridTextColumn Header="Datei"   Binding="{Binding FileName}"  IsReadOnly="True" Width="2*"/>
-                            <DataGridTextColumn Header="Datum (dd.MM.yyyy)" Binding="{Binding Date}" Width="140"/>
+                            <DataGridTextColumn Header="Datum (dd.MM.yyyy)" Binding="{Binding Date, UpdateSourceTrigger=PropertyChanged}" Width="140"/>
                             <DataGridTextColumn Header="Neuer Name" Binding="{Binding NewName}" IsReadOnly="True" Width="3*"/>
                         </DataGrid.Columns>
                     </DataGrid>
@@ -175,6 +175,38 @@ function Write-Log([string]$msg) {
 $entries = New-Object 'System.Collections.ObjectModel.ObservableCollection[ComicMeta.ComicEntry]'
 $ui.FileGrid.ItemsSource = $entries
 
+# --- Titel berechnen (gleiche Regel wie im alten Skript) ---
+function Get-ComicTitle($entry) {
+    $serie = $ui.TxtSerie.Text.Trim()
+    $arc   = $ui.TxtArc.Text.Trim()
+
+    if ($arc) {
+        return "{0} - {1} - {2}" -f $serie, $arc, $entry.ArcNumber
+    } else {
+        return "{0} - {1:D2}" -f $serie, $entry.Number
+    }
+}
+
+# --- Jahr aus dem Datum lesen. Gibt $null zurück, wenn das Datum ungültig ist ---
+function Get-Year([string]$dateText) {
+    $date = [datetime]::MinValue
+    if ([datetime]::TryParseExact($dateText, 'dd.MM.yyyy', $null, 'None', [ref]$date)) {
+        return $date.Year
+    }
+    return $null
+}
+
+# --- Neuen Dateinamen für alle Einträge berechnen ---
+function Update-Names {
+    foreach ($entry in $entries) {
+        $title = Get-ComicTitle $entry
+        $year  = Get-Year $entry.Date
+        if ($null -eq $year) { $year = "????" }
+
+        $entry.NewName = "{0}. {1} ({2}).cbz" -f $entry.Number, $title, $year
+    }
+}
+
 # --- Nummern neu berechnen ---
 function Update-Numbers {
     $start = 0
@@ -191,12 +223,15 @@ function Update-Numbers {
             $entries[$i].ArcNumber = ""
         }
     }
+
+    Update-Names
 }
 
 # Nummern auch neu berechnen, wenn Startnummern oder Arc geändert werden
 $ui.TxtStartNumber.Add_TextChanged({ Update-Numbers })
 $ui.TxtStartArcNumber.Add_TextChanged({ Update-Numbers })
 $ui.TxtArc.Add_TextChanged({ Update-Numbers })
+$ui.TxtSerie.Add_TextChanged({ Update-Names })
 
 # --- Eine Datei als Eintrag hinzufügen (benutzt von "+" und "Mehrere") ---
 # $position = -1 heisst: ans Ende anhängen
@@ -208,6 +243,12 @@ function Add-ComicFile([string]$path, [int]$position) {
 
     $entry = New-Object ComicMeta.ComicEntry
     $entry.FilePath = $path
+
+    # Wenn das Datum dieses Eintrags geändert wird, Namen neu berechnen
+    $entry.Add_PropertyChanged({
+        param($s, $ev)
+        if ($ev.PropertyName -eq 'Date') { Update-Names }
+    })
 
     if ($position -ge 0 -and $position -le $entries.Count) {
         $entries.Insert($position, $entry)
