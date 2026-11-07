@@ -272,6 +272,42 @@ $ui.BtnAddMany.Add_Click({
     }
 })
 
+# --- Knopf "↑" : markierten Eintrag nach oben ---
+$ui.BtnUp.Add_Click({
+    $idx = $ui.FileGrid.SelectedIndex
+    if ($idx -le 0) { return }          # nichts markiert oder schon ganz oben
+
+    $entries.Move($idx, $idx - 1)
+    Update-Numbers
+    $ui.FileGrid.SelectedIndex = $idx - 1
+})
+
+# --- Knopf "↓" : markierten Eintrag nach unten ---
+$ui.BtnDown.Add_Click({
+    $idx = $ui.FileGrid.SelectedIndex
+    if ($idx -lt 0 -or $idx -ge $entries.Count - 1) { return }   # nichts markiert oder schon ganz unten
+
+    $entries.Move($idx, $idx + 1)
+    Update-Numbers
+    $ui.FileGrid.SelectedIndex = $idx + 1
+})
+
+# --- Knopf "Entfernen" : markierten Eintrag aus der Liste nehmen ---
+$ui.BtnRemove.Add_Click({
+    $idx = $ui.FileGrid.SelectedIndex
+    if ($idx -lt 0) { return }
+
+    $name = $entries[$idx].FileName
+    $entries.RemoveAt($idx)
+    Update-Numbers
+    Write-Log "Entfernt: $name"
+
+    # Die nächste Zeile markieren, damit man mehrmals hintereinander entfernen kann
+    if ($entries.Count -gt 0) {
+        $ui.FileGrid.SelectedIndex = [Math]::Min($idx, $entries.Count - 1)
+    }
+})
+
 # --- Knopf "..." : Zielordner wählen ---
 $ui.BtnBrowseTarget.Add_Click({
     $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
