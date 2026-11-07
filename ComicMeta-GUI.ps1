@@ -64,8 +64,8 @@ namespace ComicMeta
         <Grid Margin="12">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>  <!-- 0: Allgemein -->
-                <RowDefinition Height="*"/>     <!-- 1: Dateiliste (kommt später) -->
-                <RowDefinition Height="140"/>   <!-- 2: Log + Ausführen (kommt später) -->
+                <RowDefinition Height="*"/>     <!-- 1: Dateiliste -->
+                <RowDefinition Height="140"/>   <!-- 2: Log + Ausführen -->
             </Grid.RowDefinitions>
 
             <GroupBox Grid.Row="0" Header="Allgemein (gilt für alle Comics)" Padding="8">
@@ -127,7 +127,7 @@ namespace ComicMeta
 
                     <!-- Die Liste selbst -->
                     <DataGrid x:Name="FileGrid" AutoGenerateColumns="False" CanUserAddRows="False"
-                              CanUserSortColumns="False" SelectionMode="Single"
+                              CanUserSortColumns="False" CanUserDeleteRows="False" SelectionMode="Single"
                               HeadersVisibility="Column" GridLinesVisibility="Horizontal" RowHeight="26">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Nr."     Binding="{Binding Number}"    IsReadOnly="True" Width="50"/>
