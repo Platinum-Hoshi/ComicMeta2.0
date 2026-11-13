@@ -3,6 +3,10 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName Microsoft.VisualBasic
+
+# --- Einstellungen ---
+$SevenZip = "C:\Program Files\7-Zip\7z.exe"
 
 # --- Vorlage für einen Eintrag in der Liste ---
 if (-not ('ComicMeta.ComicEntry' -as [type])) {
@@ -178,13 +182,8 @@ function Write-Log([string]$msg) {
     $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $msg
     $ui.TxtLog.AppendText($line + "`r`n")
     $ui.TxtLog.ScrollToEnd()
-    function Write-Log([string]$msg) {
-        $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $msg
-        $ui.TxtLog.AppendText($line + "`r`n")
-        $ui.TxtLog.ScrollToEnd()
-        # Fenster kurz neu zeichnen lassen (sonst erscheint das Log erst am Ende)
-        $window.Dispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
-    }
+    # Fenster kurz neu zeichnen lassen (sonst erscheint das Log erst am Ende)
+    $window.Dispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
 }
 
 # --- Die Liste mit allen Einträgen ---
@@ -462,11 +461,42 @@ function Write-ComicInfo([string]$cbzPath, [string]$xml) {
     }
 }
 
+# --- Erkennen, was die Datei wirklich ist (anhand der ersten Bytes) ---
+function Get-ArchiveType([string]$path) {
+    $buf = New-Object byte[] 4
+    $fs = [System.IO.File]::OpenRead($path)
+    try { $n = $fs.Read($buf, 0, 4) } finally { $fs.Dispose() }
+
+    if ($n -ge 2 -and $buf[0] -eq 0x50 -and $buf[1] -eq 0x4B) { return 'zip' }   # "PK"
+    if ($n -ge 4 -and $buf[0] -eq 0x52 -and $buf[1] -eq 0x61 -and
+                      $buf[2] -eq 0x72 -and $buf[3] -eq 0x21) { return 'rar' }    # "Rar!"
+    return 'unknown'
+}
+
+# --- RAR entpacken und als CBZ (ZIP) neu packen ---
+function Convert-RarToCbz([string]$rarPath, [string]$cbzPath) {
+    if (-not (Test-Path -LiteralPath $SevenZip)) {
+        throw "7-Zip nicht gefunden: $SevenZip"
+    }
+
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("ComicMeta_" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    try {
+        & $SevenZip x $rarPath "-o$tmp" -y | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "7-Zip konnte die Datei nicht entpacken (Code $LASTEXITCODE)." }
+
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($tmp, $cbzPath)
+    }
+    finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # --- Knopf "+" : eine Datei hinzufügen ---
 $ui.BtnAdd.Add_Click({
     $dlg = New-Object Microsoft.Win32.OpenFileDialog
     $dlg.Title  = "Comic hinzufügen"
-    $dlg.Filter = "Comics (*.cbz)|*.cbz"
+    $dlg.Filter = "Comics (*.cbz;*.cbr)|*.cbz;*.cbr"
 
     if ($dlg.ShowDialog() -eq $true) {
         # Ist eine Zeile markiert, kommt der neue Eintrag direkt darunter
@@ -485,7 +515,7 @@ $ui.BtnAdd.Add_Click({
 $ui.BtnAddMany.Add_Click({
     $dlg = New-Object Microsoft.Win32.OpenFileDialog
     $dlg.Title       = "Mehrere Comics hinzufügen"
-    $dlg.Filter      = "Comics (*.cbz)|*.cbz"
+    $dlg.Filter      = "Comics (*.cbz;*.cbr)|*.cbz;*.cbr"
     $dlg.Multiselect = $true
 
     if ($dlg.ShowDialog() -eq $true) {
@@ -517,6 +547,7 @@ $ui.BtnAddMany.Add_Click({
 
 # --- Knopf "↑" : markierten Eintrag nach oben ---
 $ui.BtnUp.Add_Click({
+    [void]$ui.FileGrid.CommitEdit('Row', $true)
     $idx = $ui.FileGrid.SelectedIndex
     if ($idx -le 0) { return }          # nichts markiert oder schon ganz oben
 
@@ -527,6 +558,7 @@ $ui.BtnUp.Add_Click({
 
 # --- Knopf "↓" : markierten Eintrag nach unten ---
 $ui.BtnDown.Add_Click({
+    [void]$ui.FileGrid.CommitEdit('Row', $true)
     $idx = $ui.FileGrid.SelectedIndex
     if ($idx -lt 0 -or $idx -ge $entries.Count - 1) { return }   # nichts markiert oder schon ganz unten
 
@@ -537,6 +569,7 @@ $ui.BtnDown.Add_Click({
 
 # --- Knopf "Entfernen" : markierten Eintrag aus der Liste nehmen ---
 $ui.BtnRemove.Add_Click({
+    [void]$ui.FileGrid.CommitEdit('Row', $true)
     $idx = $ui.FileGrid.SelectedIndex
     if ($idx -lt 0) { return }
 
@@ -587,22 +620,35 @@ $ui.BtnRun.Add_Click({
                 if ($target) { $dir = $target } else { $dir = Split-Path -Parent $src }
                 $dest = Join-Path $dir $entry.NewName
 
-                # --- 1) Kopieren / Umbenennen ---
-                if ($dest -ieq $src) {
-                    # Gleiche Datei. Höchstens Gross-/Kleinschreibung anders -> über Zwischennamen
-                    if ($dest -cne $src) {
-                        Move-Item -LiteralPath $src -Destination "$dest.tmp" -ErrorAction Stop
-                        Move-Item -LiteralPath "$dest.tmp" -Destination $dest -ErrorAction Stop
+                # --- 1) Kopieren / Umbenennen / Umwandeln ---
+                $recycle = $null
+                $type = Get-ArchiveType $src
+
+                if ($type -eq 'rar') {
+                    if (Test-Path -LiteralPath $dest) { throw "Zieldatei existiert bereits: $($entry.NewName)" }
+                    Convert-RarToCbz $src $dest
+                    Write-Log "    RAR in CBZ umgewandelt"
+                    if (-not $target) { $recycle = $src }   # Original später in den Papierkorb
+                }
+                elseif ($type -eq 'zip') {
+                    if ($dest -ieq $src) {
+                        if ($dest -cne $src) {
+                            Move-Item -LiteralPath $src -Destination "$dest.tmp" -ErrorAction Stop
+                            Move-Item -LiteralPath "$dest.tmp" -Destination $dest -ErrorAction Stop
+                        }
+                    }
+                    elseif (Test-Path -LiteralPath $dest) {
+                        throw "Zieldatei existiert bereits: $($entry.NewName)"
+                    }
+                    elseif ($target) {
+                        Copy-Item -LiteralPath $src -Destination $dest -ErrorAction Stop
+                    }
+                    else {
+                        Move-Item -LiteralPath $src -Destination $dest -ErrorAction Stop
                     }
                 }
-                elseif (Test-Path -LiteralPath $dest) {
-                    throw "Zieldatei existiert bereits: $($entry.NewName)"
-                }
-                elseif ($target) {
-                    Copy-Item -LiteralPath $src -Destination $dest -ErrorAction Stop
-                }
                 else {
-                    Move-Item -LiteralPath $src -Destination $dest -ErrorAction Stop
+                    throw "Unbekanntes Dateiformat (weder ZIP noch RAR)."
                 }
                 $entry.FilePath = $dest
 
@@ -620,6 +666,12 @@ $ui.BtnRun.Add_Click({
 
                 # --- 3) XML in die CBZ schreiben ---
                 Write-ComicInfo $dest $xml
+
+                # Original-CBR erst in den Papierkorb, wenn alles geklappt hat
+                if ($recycle) {
+                    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($recycle, 'OnlyErrorDialogs', 'SendToRecycleBin')
+                    Write-Log "    Original-CBR in den Papierkorb verschoben"
+                }
 
                 Write-Log "    OK: $($pages.Count) Seiten -> $($entry.NewName)"
                 $ok++
